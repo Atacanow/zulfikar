@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Zülfikâr · Güller</title>
+<style>
+  html,body{margin:0;height:100%;background:#040405;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#f1e8e2}
+  canvas{display:block;touch-action:none;cursor:grab}
+  canvas:active{cursor:grabbing}
+  #cap{position:fixed;top:22px;left:0;right:0;text-align:center;pointer-events:none;opacity:0;transition:opacity 3s}
+  #cap.on{opacity:1}
+  #cap h1{margin:0;font:italic 400 clamp(28px,5vw,46px)/1.15 Georgia,"Times New Roman",serif;letter-spacing:1px;color:#f3dfb0;text-shadow:0 0 24px rgba(220,160,60,.35)}
+  #cap p{margin:8px 0 0;font:italic 15px Georgia,serif;opacity:.7;letter-spacing:.5px}
+  #intro{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#171012 0%,#040405 70%);z-index:10;transition:opacity 1.2s}
+  #intro.hide{opacity:0;pointer-events:none}
+  #intro h2{margin:0 0 6px;font:italic 400 clamp(34px,7vw,64px) Georgia,serif;color:#f3dfb0}
+  #intro p{margin:0 0 26px;opacity:.6;font-size:14px;text-align:center;padding:0 20px}
+  #go{font:500 17px system-ui;padding:14px 34px;border-radius:999px;border:1px solid rgba(243,223,176,.5);background:rgba(243,223,176,.08);color:#f3dfb0;cursor:pointer}
+  #go:hover{background:rgba(243,223,176,.18)}
+  #player{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;
+          background:rgba(20,14,16,.6);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:8px 12px;max-width:94vw}
+  #player button,#player label{border:1px solid rgba(255,255,255,.13);background:rgba(255,255,255,.05);color:#f4ebe6;font:500 13px system-ui;padding:7px 12px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  #player button:hover,#player label:hover{background:rgba(220,60,80,.25)}
+  #pp{width:38px;padding:7px 0!important;text-align:center}
+  #seek{width:min(320px,60vw);accent-color:#d23a52}
+  #tm{font:12px ui-monospace,Consolas,monospace;opacity:.75;min-width:86px;text-align:center}
+  #note{position:fixed;left:14px;top:14px;max-width:300px;font-size:12px;line-height:1.45;opacity:.6}
+  #toast{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);background:rgba(210,58,82,.85);padding:7px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none}
+  #toast.on{opacity:1}
+  @media (max-width:700px){#note{left:10px;right:10px;max-width:none}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="cap">
+  <h1>Lâ fetâ illâ Ali, lâ seyfe illâ Zülfikâr</h1>
+  <p>Ali'den başka yiğit, Zülfikâr'dan başka kılıç yoktur</p>
+</div>
+
+<div id="intro">
+  <h2>Zülfikâr</h2>
+  <p>sarmaşıklar ve güller · Massive Attack, “Angel”</p>
+  <button id="go">▶ Başlat</button>
+</div>
+
+<audio id="au" preload="auto"></audio>
+<div id="note"></div>
+<div id="toast"></div>
+
+<div id="player">
+  <button id="pp" title="Çal / Durdur">▶</button>
+  <input id="seek" type="range" min="0" max="300" step="0.1" value="0">
+  <span id="tm">0:00 / 0:00</span>
+  <button id="love" title="İşaretli yere atla">💗 love you</button>
+  <button id="mark" title="Şu anki saniyeyi 'love you' başlangıcı olarak kaydet">📌 burayı işaretle</button>
+  <label title="Bilgisayarındaki şarkı dosyasını çal">🎵 Şarkı seç<input id="file" type="file" accept="audio/*" hidden></label>
+  <button id="replay" title="Animasyonu baştan oynat">↺</button>
+</div>
+
+<script>
+"use strict";
+/* =====================================================================
+   Zülfikâr — kılıç, etrafına yavaşça sarılan sarmaşıklar ve üzerlerinde
+   açan güller. Her şey binlerce küçük noktadan (ilmekten) oluşur.
+   ===================================================================== */
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W, H, img, buf, depth, bg, dpr;
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const pack = (r, g, b) => ((255 << 24) | ((clamp(b, 0, 255) | 0) << 16) | ((clamp(g, 0, 255) | 0) << 8) | (clamp(r, 0, 255) | 0)) >>> 0;
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const now = () => performance.now() / 1000;
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+function basis(n) { const a = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]; const t1 = norm(cross(a, n)); return { t1, t2: cross(n, t1) }; }
+const LIGHT = norm([-0.5, 0.6, 0.65]);
+const lit = (nx, ny, nz, two) => { const l = Math.hypot(nx, ny, nz) || 1; let d = (nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) / l; if (two) d = Math.abs(d); return 0.5 + 0.6 * Math.max(0, d); };
+
+/* ---------- nokta deposu: konum, renk, boyut, görünme zamanı, büyüme merkezi ---------- */
+let A = { x: [], y: [], z: [], c: [], d: [], s: [], t: [], ax: [], ay: [], az: [], g: [], k: [] };
+let S = null;
+function pt(x, y, z, col, size, t, grow, steel) {
+  A.x.push(x); A.y.push(y); A.z.push(z);
+  A.c.push(pack(col[0], col[1], col[2])); A.d.push(pack(col[0] * 0.62, col[1] * 0.62, col[2] * 0.62));
+  A.s.push(size); A.t.push(t);
+  if (grow) { A.ax.push(grow[0]); A.ay.push(grow[1]); A.az.push(grow[2]); A.g.push(grow[3]); }
+  else { A.ax.push(0); A.ay.push(0); A.az.push(0); A.g.push(-1); }
+  A.k.push(steel ? 1 : 0);
+}
+function snapshot() {
+  S = { n: A.x.length, x: Float32Array.from(A.x), y: Float32Array.from(A.y), z: Float32Array.from(A.z),
+        c: Uint32Array.from(A.c), d: Uint32Array.from(A.d), s: Float32Array.from(A.s), t: Float64Array.from(A.t),
+        ax: Float32Array.from(A.ax), ay: Float32Array.from(A.ay), az: Float32Array.from(A.az), g: Float64Array.from(A.g), k: Uint8Array.from(A.k) };
+  A = { x: [], y: [], z: [], c: [], d: [], s: [], t: [], ax: [], ay: [], az: [], g: [], k: [] };
+}
+function sphere(c, r, sp, colFn, t, steel) {
+  const n = Math.max(12, Math.floor(4 * Math.PI * r * r / (sp * sp)));
+  for (let i = 0; i < n; i++) {
+    const z = 1 - 2 * (i + 0.5) / n, rr = Math.sqrt(1 - z * z), a = i * 2.39996;
+    const nx = rr * Math.cos(a), ny = z, nz = rr * Math.sin(a);
+    const col = colFn(nx, ny, nz), g = lit(nx, ny, nz);
+    pt(c[0] + nx * r, c[1] + ny * r, c[2] + nz * r, [col[0] * g, col[1] * g, col[2] * g], sp * 1.4, t + (1 - ny) * 0.05, null, steel);
+  }
+}
+
+/* ======================= ZÜLFİKÂR ======================= */
+const SPS = 0.0052;
+const BY0 = -0.25, BF = 0.82, BT = 1.24;
+const GOLD = [222, 176, 72];
+function bladeSegs(y) {
+  if (y <= BF) { const hw = 0.088 - 0.012 * (y - BY0) / (BF - BY0); return [[-hw, hw, true]]; }
+  const u = (y - BF) / (BT - BF);
+  const notch = 0.097 * Math.pow(u, 1.15), outer = 0.076 + 0.036 * u - 0.015 * Math.pow(u, 4);
+  if (notch >= outer) return [];
+  return [[-outer, -notch, false], [notch, outer, false]];
+}
+const swordTime = (T0, y) => T0 + 0.4 + ((y + 0.9) / 2.2) * 2.6;
+
+function genSword(T0) {
+  // ağız (iki uçlu)
+  for (let y = BY0; y <= BT; y += SPS) {
+    const ta = swordTime(T0, y);
+    for (const [xl, xr, main] of bladeSegs(y)) {
+      const mid = (xl + xr) / 2, half = (xr - xl) / 2;
+      for (let x = xl; x <= xr + 1e-6; x += SPS) {
+        const d = clamp((half - Math.abs(x - mid)) / half, 0, 1);
+        const fuller = main && Math.abs(x) < 0.013 && y > -0.18 && y < 0.74;
+        for (const sg of [-1, 1]) {
+          const z = sg * 0.017 * Math.pow(d, 0.75) * (fuller ? 0.45 : 1);
+          let col = mix([235, 240, 248], [140, 150, 166], Math.pow(d, 0.55));
+          if (fuller) col = [95, 102, 118];
+          const g = lit(Math.sign(x - mid) * 0.45, 0.12, sg, false);
+          pt(x, y, z, [col[0] * g, col[1] * g, col[2] * g], SPS * 1.45, ta, null, true);
+        }
+      }
+      for (const ex of [xl, xr]) pt(ex, y, 0, [245, 248, 255], SPS * 1.3, ta, null, true);
+    }
+  }
+  // balçak (kabza siperi)
+  const gt = swordTime(T0, -0.3);
+  for (let x = -0.21; x <= 0.21; x += SPS * 0.8) {
+    const q = Math.abs(x) / 0.21, yc = -0.29 - 0.07 * Math.pow(q, 2.5), r = 0.019 - 0.006 * q;
+    for (let a = 0; a < 6.283; a += SPS / r) {
+      const ny = Math.cos(a), nz = Math.sin(a), g = lit(0, ny, nz) * (1.05 + 0.2 * Math.max(0, ny));
+      pt(x, yc + r * ny, r * nz, [GOLD[0] * g, GOLD[1] * g, GOLD[2] * g], SPS * 1.4, gt + q * 0.3);
+    }
+  }
+  for (const sx of [-1, 1]) sphere([sx * 0.214, -0.365, 0], 0.027, SPS, () => GOLD, gt + 0.3);
+  // orta süs + kırmızı taş
+  const ne = 520;
+  for (let i = 0; i < ne; i++) {
+    const z = 1 - 2 * (i + 0.5) / ne, rr = Math.sqrt(1 - z * z), a = i * 2.39996;
+    const nx = rr * Math.cos(a), ny = z, nz = rr * Math.sin(a), g = lit(nx, ny, nz);
+    pt(nx * 0.058, -0.29 + ny * 0.05, nz * 0.03, [GOLD[0] * g, GOLD[1] * g, GOLD[2] * g], SPS * 1.4, gt);
+  }
+  for (const sg of [-1, 1]) sphere([0, -0.29, sg * 0.027], 0.015, SPS * 0.7, () => [200, 18, 40], gt + 0.2);
+  // kabza (deri sargılı)
+  const ht = swordTime(T0, -0.6);
+  for (let y = -0.335; y >= -0.75; y -= SPS) {
+    const r = 0.025 + 0.004 * Math.sin((y + 0.335) / 0.415 * Math.PI);
+    for (let a = 0; a < 6.283; a += SPS / r) {
+      const nx = Math.cos(a), nz = Math.sin(a);
+      const stripe = ((a / 6.283 + y * 16) % 1 + 1) % 1 < 0.13;
+      const col = stripe ? [190, 145, 60] : [58, 34, 26];
+      const g = lit(nx, 0, nz);
+      pt(nx * r, y, nz * r, [col[0] * g, col[1] * g, col[2] * g], SPS * 1.4, ht);
+    }
+  }
+  // topuz
+  sphere([0, -0.795, 0], 0.042, SPS, (nx, ny) => ny > 0.85 ? [170, 125, 45] : GOLD, swordTime(T0, -0.8));
+  sphere([0, -0.85, 0], 0.017, SPS, () => GOLD, swordTime(T0, -0.85));
+}
+
+/* ======================= SARMAŞIKLAR ======================= */
+const VINE_START = 3.6, VINE_DUR = 10;     // saniye
+const VINES = [0, 2.094, 4.189].map((ph, i) => ({ ph, delay: i * 0.7, seed: 31 + i * 17 }));
+function vineRx(y) { return 0.058 + (0.128 - 0.058) * smooth(-0.42, -0.2, y) + 0.045 * Math.exp(-(((y + 0.3) / 0.045) ** 2)) + 0.012 * smooth(0.8, 1.05, y); }
+function vinePos(ph, s) {
+  const y = -0.8 + s * 1.9, a = ph + s * Math.PI * 2 * 3.2;
+  const w = 1 + 0.1 * Math.sin(s * 37 + ph * 3);
+  const rz = y > -0.22 ? 0.045 : 0.052;
+  return [Math.cos(a) * vineRx(y) * w, y + 0.014 * Math.sin(s * 23 + ph), Math.sin(a) * rz * w];
+}
+const vineTime = (T0, v, s) => T0 + VINE_START + v.delay + s * VINE_DUR;
+
+const ROSE_PALS = [[[100, 4, 18], [205, 22, 42]], [[120, 8, 30], [225, 45, 65]], [[80, 2, 22], [165, 15, 45]], [[150, 60, 80], [240, 150, 165]]];
+let roseCenters = [];
+
+function genVines(T0) {
+  roseCenters = [];
+  for (let vi = 0; vi < VINES.length; vi++) {
+    const v = VINES[vi], R = rng(v.seed);
+    let s = 0, prev = vinePos(v.ph, 0), nextLeaf = 0.03 + R() * 0.03, leafSide = 1;
+    const roseAt = [0.2, 0.38, 0.55, 0.72, 0.88, 0.985].map(x => x + (R() - 0.5) * 0.04);
+    let ri = 0;
+    while (s < 1) {
+      // sabit adım uzunluğu
+      const ds0 = 0.0008, p1 = vinePos(v.ph, s + ds0);
+      const sp = Math.hypot(p1[0] - prev[0], p1[1] - prev[1], p1[2] - prev[2]) / ds0 || 1;
+      const ds = 0.0048 / sp;
+      const p = vinePos(v.ph, s), pn = vinePos(v.ph, Math.min(1, s + ds) + 1e-5);
+      const T = norm([pn[0] - p[0], pn[1] - p[1], pn[2] - p[2]]);
+      const ref = Math.abs(T[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+      const N = norm(cross(T, ref)), B = cross(T, N);
+      const tr = 0.017 * (1 - 0.62 * s) + 0.005;
+      const ta = vineTime(T0, v, s);
+      const nRing = Math.max(6, Math.ceil(2 * Math.PI * tr / 0.0055));
+      for (let j = 0; j < nRing; j++) {
+        const a = j / nRing * 6.283, ca = Math.cos(a), sa = Math.sin(a);
+        const nx = N[0] * ca + B[0] * sa, ny = N[1] * ca + B[1] * sa, nz = N[2] * ca + B[2] * sa;
+        const bark = 0.85 + 0.15 * Math.sin(a * 3 + s * 160);
+        const col = mix([52, 72, 34], [92, 140, 58], smooth(0.2, 1, s));
+        const g = lit(nx, ny, nz) * bark;
+        pt(p[0] + nx * tr, p[1] + ny * tr, p[2] + nz * tr, [col[0] * g, col[1] * g, col[2] * g], 0.0075, ta);
+      }
+      // yapraklar
+      if (s >= nextLeaf) {
+        nextLeaf = s + 0.035 + R() * 0.035; leafSide = -leafSide;
+        const out = norm([p[0], 0, p[2]]);
+        const dir = norm([out[0] + T[0] * 0.6 + B[0] * leafSide * 0.6, out[1] + T[1] * 0.6 + 0.3, out[2] + T[2] * 0.6 + B[2] * leafSide * 0.6 + 0.25]);
+        genLeaf([p[0] + out[0] * tr, p[1], p[2] + out[2] * tr], dir, 0.045 + R() * 0.025, ta + 0.4, R);
+      }
+      // güller
+      if (ri < roseAt.length && s >= roseAt[ri]) {
+        ri++;
+        const out = norm([p[0], 0, p[2]]);
+        const n = norm([out[0], 0.28, out[2] + 0.4]);
+        const sz = 0.085 + R() * 0.035;
+        const c = [p[0] + out[0] * (tr + 0.012), p[1], p[2] + out[2] * (tr + 0.012)];
+        const bloom = ta + 0.9 + R() * 0.6;
+        genRose({ c, n, s: sz, pal: Math.floor(R() * 10) === 0 ? 3 : Math.floor(R() * 3), seed: v.seed * 100 + ri, start: bloom });
+        roseCenters.push({ c, t: bloom });
+      }
+      prev = p; s += ds;
+    }
+    // ucunda kıvrık filiz
+    const pe = vinePos(v.ph, 1), te = vineTime(T0, v, 1);
+    for (let k = 0; k < 60; k++) {
+      const q = k / 60, a = v.ph + q * 9, r = 0.022 * (1 - q);
+      pt(pe[0] + Math.cos(a) * r, pe[1] + q * 0.05, pe[2] + Math.sin(a) * r, [110, 160, 70], 0.0055, te + q * 0.6);
+    }
+  }
+}
+
+function genLeaf(base, dir, L, t, R) {
+  const side = norm(cross(dir, [0, 0, 1])[0] === 0 && cross(dir, [0, 0, 1])[1] === 0 ? [1, 0, 0] : cross(dir, [0, 0, 1]));
+  const up = cross(side, dir);
+  const sp = 0.0045;
+  for (let u = 0; u <= 1; u += sp / L) {
+    const w = 0.62 * L * Math.sin(Math.PI * Math.pow(u, 0.65));
+    for (let v = -1; v <= 1; v += sp / Math.max(w, sp)) {
+      const lat = v * w, fold = Math.abs(v) * w * 0.25;
+      const x = base[0] + dir[0] * L * u + side[0] * lat + up[0] * fold;
+      const y = base[1] + dir[1] * L * u + side[1] * lat + up[1] * fold;
+      const z = base[2] + dir[2] * L * u + side[2] * lat + up[2] * fold;
+      let col = mix([30, 85, 38], [75, 140, 60], u * 0.6 + R() * 0.15);
+      if (Math.abs(v) < 0.12) col = [120, 175, 95];
+      const g = lit(up[0], up[1], up[2], true) * (Math.abs(v) > 0.88 ? 0.78 : 1);
+      pt(x, y, z, [col[0] * g, col[1] * g, col[2] * g], sp * 1.4, t + u * 0.25, [base[0], base[1], base[2], t]);
+    }
+  }
+}
+
+function genRose(F) {
+  const { t1, t2 } = basis(F.n), R = rng(F.seed), s = F.s, pal = ROSE_PALS[F.pal];
+  const c = F.c, n = F.n, SP = s * 0.042;
+  const W3 = (a, b, h) => [c[0] + t1[0] * a + t2[0] * b + n[0] * h, c[1] + t1[1] * a + t2[1] * b + n[1] * h, c[2] + t1[2] * a + t2[2] * b + n[2] * h];
+  const grow = [c[0], c[1], c[2], F.start];
+  const N = 15 + Math.floor(R() * 4), spin = R() * 6.283;
+  for (let k = 0; k < N; k++) {
+    const q = k / (N - 1), a0 = spin + k * 2.39996;
+    const span = 2.3 - 0.8 * q, Rb = s * (0.06 + 0.5 * q), Hh = s * (0.36 + 0.1 * q);
+    const lean = 0.12 + 1.05 * Math.pow(q, 1.6), curl = s * 0.16 * q, h0 = -s * 0.12 * q;
+    const rmax = Rb + Hh * Math.sin(lean) + curl;
+    const nu = Math.ceil(Hh * 1.3 / SP) + 2, nv = Math.ceil(span * rmax / SP) + 2;
+    for (let iu = 0; iu < nu; iu++) {
+      const u = iu / (nu - 1), u3 = u * u * u;
+      const w = u < 0.55 ? 1 : Math.sqrt(Math.max(0, 1 - ((u - 0.55) / 0.47) ** 2));
+      for (let iv = 0; iv < nv; iv++) {
+        const v = -1 + 2 * iv / (nv - 1); if (Math.abs(v) > w) continue;
+        const th = a0 + v * span / 2, ct = Math.cos(th), st = Math.sin(th);
+        const rr = Rb * (0.3 + 0.7 * Math.sqrt(u)) + Hh * u * Math.sin(lean) + curl * u3 + s * 0.025 * (1 - v * v) * u;
+        const hh = h0 + Hh * u * Math.cos(lean) - curl * u3 * 0.7;
+        const p = W3(rr * ct, rr * st, hh);
+        const nn = [t1[0] * ct + t2[0] * st + n[0] * (0.25 + q), t1[1] * ct + t2[1] * st + n[1] * (0.25 + q), t1[2] * ct + t2[2] * st + n[2] * (0.25 + q)];
+        const edge = (w - Math.abs(v)) < 0.09 ? 0.72 : 1;
+        const g = (0.5 + 0.5 * u) * (0.7 + 0.3 * q) * edge * lit(nn[0], nn[1], nn[2], true);
+        const col = mix(pal[0], pal[1], Math.pow(u, 1.3) * (0.6 + 0.4 * q));
+        pt(p[0], p[1], p[2], [col[0] * g, col[1] * g, col[2] * g], SP * 1.4, F.start + (q * 0.75 + u * 0.25) * 1.6, grow);
+      }
+    }
+  }
+  for (let k = 0; k < 5; k++) { // çanak yapraklar
+    const a = spin + k * 1.2566;
+    for (let u = 0; u <= 1; u += 0.1) for (let v = -1; v <= 1; v += 0.4) {
+      const w = Math.sin(Math.PI * u) * s * 0.07, rr = s * (0.25 + 0.4 * u), hh = -s * (0.15 + 0.06 * u);
+      const p = W3(rr * Math.cos(a) - Math.sin(a) * v * w, rr * Math.sin(a) + Math.cos(a) * v * w, hh);
+      pt(p[0], p[1], p[2], [40, 95 + 30 * u, 45], SP * 1.4, F.start - 0.3, grow);
+    }
+  }
+}
+
+let T0 = Infinity;
+function build(t0) {
+  T0 = t0;
+  genSword(t0); genVines(t0); snapshot();
+}
+
+/* ======================= ÇİZİM ======================= */
+let yaw = 0, pitch = 0.08, zoom = 1, panX = 0, panY = 0, auto = true;
+let cY, sY, cP, sP, F, OX, OY;
+const DCAM = 3.4, YC = 0.2;
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+  W = cv.width = Math.floor(innerWidth * dpr); H = cv.height = Math.floor(innerHeight * dpr);
+  cv.style.width = innerWidth + 'px'; cv.style.height = innerHeight + 'px';
+  img = ctx.createImageData(W, H); buf = new Uint32Array(img.data.buffer); depth = new Float32Array(W * H); bg = new Uint32Array(W * H);
+  const cx = W / 2, cy = H * 0.45, R = Math.hypot(W, H) * 0.55;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const k = 1 - Math.min(1, Math.hypot(x - cx, y - cy) / R), kk = k * k;
+    bg[y * W + x] = pack(4 + 26 * kk, 4 + 10 * kk, 6 + 10 * kk);
+  }
+}
+function plot(sx, sy, s, dz, col, dcol) {
+  const si = s < 1 ? 1 : (s + 0.5) | 0;
+  const x0 = (sx - si * 0.5) | 0, y0 = (sy - si * 0.5) | 0;
+  if (x0 >= W || y0 >= H || x0 + si <= 0 || y0 + si <= 0) return;
+  const xa = x0 < 0 ? 0 : x0, xb = x0 + si > W ? W : x0 + si, ya = y0 < 0 ? 0 : y0, yb = y0 + si > H ? H : y0 + si;
+  const edge = si >= 3, lx = x0 + si - 1, ly = y0 + si - 1;
+  for (let yy = ya; yy < yb; yy++) {
+    const row = yy * W, lastRow = edge && yy === ly;
+    for (let xx = xa; xx < xb; xx++) { const idx = row + xx; if (dz < depth[idx]) { depth[idx] = dz; buf[idx] = (lastRow || (edge && xx === lx)) ? dcol : col; } }
+  }
+}
+function project(x, y, z, ws, col, dcol) {
+  y -= YC;
+  const x1 = x * cY + z * sY, z1 = -x * sY + z * cY, y2 = y * cP - z1 * sP, z2 = y * sP + z1 * cP;
+  const dz = DCAM - z2; if (dz < 0.1) return;
+  const k = F / dz; plot(OX + x1 * k, OY - y2 * k, ws * k, dz, col, dcol);
+}
+function flash(c, a) { const r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255; return pack(r + (255 - r) * a, g + (255 - g) * a, b + (255 - b) * a); }
+
+let embers = [], petals = [], lastT = now(), petalClock = 0, capShown = false;
+function frame() {
+  const t = now(), dt = Math.min(0.05, t - lastT); lastT = t;
+  buf.set(bg); depth.fill(1e9);
+  const yw = yaw + (auto ? Math.sin(t * 0.3) * 0.45 : 0);
+  cY = Math.cos(yw); sY = Math.sin(yw); cP = Math.cos(pitch); sP = Math.sin(pitch);
+  F = Math.min(1.12 * H, 3.2 * W) * zoom; OX = W / 2 + panX; OY = H * 0.47 + panY;
+
+  if (S) {
+    const n = S.n, X = S.x, Y = S.y, Z = S.z, Cc = S.c, Dd = S.d, Ss = S.s, T = S.t, AX = S.ax, AY = S.ay, AZ = S.az, G = S.g, K = S.k;
+    const glintY = -0.9 + ((t - T0) * 0.32 % 1.6) * 1.6; // kılıçta kayan parıltı
+    for (let i = 0; i < n; i++) {
+      const ta = T[i]; if (ta > t) continue;
+      let x = X[i], y = Y[i], z = Z[i];
+      const gt = G[i];
+      if (gt >= 0) {
+        const a = (t - gt) / 1.8;
+        if (a < 1) { const e = a <= 0 ? 0.03 : 0.03 + 0.97 * (1 - Math.pow(1 - a, 3)); const ax = AX[i], ay = AY[i], az = AZ[i]; x = ax + (x - ax) * e; y = ay + (y - ay) * e; z = az + (z - az) * e; }
+      }
+      y -= YC;
+      const x1 = x * cY + z * sY, z1 = -x * sY + z * cY, y2 = y * cP - z1 * sP, z2 = y * sP + z1 * cP;
+      const dz = DCAM - z2; if (dz < 0.1) continue;
+      const k = F / dz;
+      let s = Ss[i] * k, col = Cc[i], dcol = Dd[i];
+      const age = t - ta;
+      if (age < 0.4) { const a = 1 - age / 0.4; s *= 1 + a; col = dcol = flash(col, a * 0.8); }
+      else if (K[i]) { const dd = Math.abs(Y[i] - glintY + X[i] * 0.6); if (dd < 0.05) { col = dcol = flash(col, (1 - dd / 0.05) * 0.55); } }
+      plot(OX + x1 * k, OY - y2 * k, s, dz, col, dcol);
+    }
+  }
+
+  // altın kıvılcımlar
+  if (t > T0) {
+    for (let j = 0; j < 2; j++) if (Math.random() < 0.6) embers.push({ p: [(Math.random() - 0.5) * 0.9, -1.0, (Math.random() - 0.5) * 0.5], v: [(Math.random() - 0.5) * 0.02, 0.07 + Math.random() * 0.09, (Math.random() - 0.5) * 0.02], b: t, L: 4 + Math.random() * 3 });
+    embers = embers.filter(e => t - e.b < e.L);
+    for (const e of embers) {
+      const a = (t - e.b) / e.L;
+      e.p[0] += (e.v[0] + Math.sin(t * 2 + e.b) * 0.01) * dt; e.p[1] += e.v[1] * dt; e.p[2] += e.v[2] * dt;
+      const k = Math.sin(Math.PI * a), c = mix([18, 8, 6], [255, 190, 90], k), pc = pack(c[0], c[1], c[2]);
+      project(e.p[0], e.p[1], e.p[2], 0.006, pc, pc);
+    }
+    // düşen gül yaprakları
+    const open = roseCenters.filter(r => t > r.t + 2);
+    petalClock += dt;
+    if (open.length && petalClock > 0.35) {
+      petalClock = 0;
+      const r = open[Math.floor(Math.random() * open.length)];
+      petals.push({ p: [r.c[0], r.c[1], r.c[2] + 0.02], b: t, ph: Math.random() * 6.28, red: Math.random() < 0.85 });
+    }
+    petals = petals.filter(p => t - p.b < 8 && p.p[1] > -1.2);
+    for (const p of petals) {
+      const age = t - p.b;
+      p.p[0] += Math.sin(age * 1.7 + p.ph) * 0.05 * dt; p.p[1] -= 0.075 * dt; p.p[2] += Math.cos(age * 1.3 + p.ph) * 0.04 * dt;
+      const fl = 0.55 + 0.45 * Math.abs(Math.sin(age * 3 + p.ph));
+      const c = p.red ? [200 * fl, 20 * fl, 40 * fl] : [235 * fl, 150 * fl, 165 * fl];
+      const pc = pack(c[0], c[1], c[2]), dc = pack(c[0] * 0.6, c[1] * 0.6, c[2] * 0.6);
+      for (let q = 0; q < 4; q++) project(p.p[0] + (q & 1) * 0.006, p.p[1] + (q >> 1) * 0.006 * fl, p.p[2], 0.0075, pc, dc);
+    }
+    if (!capShown && t > T0 + VINE_START + VINE_DUR + 2) { capShown = true; document.getElementById('cap').classList.add('on'); }
+  }
+
+  ctx.putImageData(img, 0, 0);
+  requestAnimationFrame(frame);
+}
+
+/* ======================= ETKİLEŞİM ======================= */
+const ptrs = new Map(); let pinch0 = 0, zoom0 = 1;
+function zoomAt(mx, my, z2) { z2 = clamp(z2, 0.5, 10); const px = (mx - W / 2 - panX) / zoom, py = (my - H * 0.47 - panY) / zoom; panX = mx - W / 2 - px * z2; panY = my - H * 0.47 - py * z2; zoom = z2; }
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, shift: e.shiftKey || e.button === 2 });
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); zoom0 = zoom; } });
+cv.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; zoomAt((a.x + b.x) / 2 * dpr, (a.y + b.y) / 2 * dpr, zoom0 * Math.hypot(a.x - b.x, a.y - b.y) / pinch0); return; }
+  if (p.shift) { panX += dx * dpr; panY += dy * dpr; return; }
+  if (auto) { yaw += Math.sin(now() * 0.3) * 0.45; auto = false; }
+  yaw += dx * 0.008; pitch = clamp(pitch + dy * 0.006, -0.8, 1.0);
+});
+const upP = e => ptrs.delete(e.pointerId);
+cv.addEventListener('pointerup', upP); cv.addEventListener('pointercancel', upP);
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX * dpr, e.clientY * dpr, zoom * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+cv.addEventListener('dblclick', () => { yaw = 0; pitch = 0.08; zoom = 1; panX = panY = 0; auto = true; });
+window.addEventListener('resize', resize);
+
+/* ======================= MÜZİK ======================= */
+// Şarkı, bu sayfayla aynı klasördeki "angel.mp3" dosyasından çalar.
+// Başlat'a basınca "love you" kısmından başlar; 📌 ile doğru saniye işaretlenip saklanır.
+const SONG = 'angel.mp3';
+const LS = 'zulfikar_love_time';
+let LOVE = parseFloat(localStorage.getItem(LS)); if (!isFinite(LOVE)) LOVE = 105;
+const au = document.getElementById('au');
+let dragging = false, pendingSeek = null;
+
+const fmt = s => { s = Math.max(0, s || 0); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
+function toast(msg) { const el = document.getElementById('toast'); el.textContent = msg; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 2200); }
+const note = html => { document.getElementById('note').innerHTML = html; };
+
+function seekTo(s) {
+  if (au.readyState >= 1) au.currentTime = Math.min(s, Math.max(0, (au.duration || s + 1) - 1));
+  else pendingSeek = s;
+}
+au.addEventListener('loadedmetadata', () => { if (pendingSeek != null) { au.currentTime = Math.min(pendingSeek, au.duration - 1); pendingSeek = null; } note(''); });
+au.addEventListener('error', () => note('Şarkı bulunamadı: <b>' + SONG + '</b> dosyasını bu sayfayla aynı klasöre koy ya da <b>🎵 Şarkı seç</b> ile dosyayı seç.'));
+// Sunucudan açılınca dosyayı tamamen belleğe al: böylece her sunucuda ileri/geri sarılabilir.
+if (location.protocol.startsWith('http')) {
+  fetch(SONG).then(r => { if (!r.ok) throw 0; return r.blob(); })
+    .then(b => { au.src = URL.createObjectURL(b); })
+    .catch(() => { au.src = SONG; });
+} else au.src = SONG;
+
+const seek = document.getElementById('seek'), tm = document.getElementById('tm'), pp = document.getElementById('pp');
+seek.addEventListener('input', () => { dragging = true; tm.textContent = fmt(+seek.value) + ' / ' + fmt(au.duration); });
+seek.addEventListener('change', () => { seekTo(+seek.value); dragging = false; });
+pp.onclick = () => { au.paused ? au.play() : au.pause(); };
+document.getElementById('love').onclick = () => { seekTo(LOVE); au.play(); toast('💗 ' + fmt(LOVE)); };
+document.getElementById('mark').onclick = () => { LOVE = au.currentTime; localStorage.setItem(LS, String(LOVE)); toast('📌 "love you" başlangıcı: ' + fmt(LOVE)); };
+document.getElementById('file').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const wasPlaying = !au.paused;
+  au.src = URL.createObjectURL(f); pendingSeek = LOVE;
+  if (wasPlaying || T0 !== Infinity) au.play();
+  toast('🎵 ' + f.name);
+});
+document.getElementById('replay').onclick = () => { capShown = false; document.getElementById('cap').classList.remove('on'); petals = []; build(now()); };
+setInterval(() => {
+  const d = au.duration || 0; if (d) seek.max = d;
+  if (!dragging) { seek.value = au.currentTime; tm.textContent = fmt(au.currentTime) + ' / ' + fmt(d); }
+  pp.textContent = au.paused ? '▶' : '⏸';
+}, 250);
+
+document.getElementById('go').onclick = () => {
+  document.getElementById('intro').classList.add('hide');
+  build(now());
+  seekTo(LOVE); au.play().catch(() => {});
+};
+
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
