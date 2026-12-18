@@ -124,8 +124,8 @@ const GOLD = [222, 176, 72];
 /* Ağız: kabzadan yukarı çıkan, ortada hafif karına doğru, uca doğru sırta doğru
    kıvrılan pala. Ucuna yakın dar bir V yarıkla iki sivri uca ayrılır.
    t: ağız boyunca 0→1, s: enine -1 (sırt) → +1 (keskin ağız). */
-const BL = 1.55, BY0 = -0.25, TN = 0.72;           // uzunluk, dip, yarığın başladığı yer
-const bladeW = t => 0.1 + 0.095 * smooth(0, 0.78, t);   // tam genişlik
+const BL = 1.55, BY0 = -0.25, TN = 0.79;           // uzunluk, dip, çentiğin başladığı yer
+const bladeW = t => 0.1 + 0.095 * smooth(0, 0.78, t) + 0.085 * smooth(TN - 0.04, 1, t);   // tam genişlik (uçta açılır)
 function bladeC(t) { return [0.045 * Math.sin(Math.PI * t) - 0.21 * t * t * t, BY0 + BL * t]; }
 function bladeN(t) { const a = bladeC(t - 0.001), b = bladeC(t + 0.001); return norm([b[1] - a[1], -(b[0] - a[0]), 0]); }
 const bladeCX = y => y < BY0 ? 0 : bladeC(clamp((y - BY0) / BL, 0, 1))[0];
@@ -133,12 +133,18 @@ const bladeHW = y => bladeW(clamp((y - BY0) / BL, 0, 1)) / 2;
 // t noktasında ağzın enine dolu aralıkları ([s1,s2] listesi)
 function bladeRanges(t) {
   if (t <= TN) return [[-1, 1]];
-  const u = (t - TN) / (1 - TN), sn = -0.28, hn = 0.2 * u;
+  // geniş V çentik: iki kalın diş dışa doğru açılarak sivrilir
+  const u = (t - TN) / (1 - TN), sn = 0.02, HN = 0.5;
   const out = [];
-  const us = u / 0.9;                                  // sırttaki uç biraz daha kısa
-  if (us < 1) { const lo = -1 + (sn - hn + 1) * Math.pow(us, 1.8); if (lo < sn - hn) out.push([lo, sn - hn]); }
-  const hi = 1 - (1 - (sn + 0.2)) * Math.pow(u, 1.7);
-  if (hi > sn + hn) out.push([sn + hn, hi]);
+  const us = u / 0.9;                                  // sırttaki diş biraz daha kısa
+  if (us < 1) {
+    const inner = sn - HN * Math.pow(us, 0.85);
+    const lo = -1 + (sn - HN + 1) * Math.pow(us, 2.6);
+    if (lo < inner) out.push([lo, inner]);
+  }
+  const inner2 = sn + HN * Math.pow(u, 0.85);
+  const hi = 1 - (1 - (sn + HN)) * Math.pow(u, 2.6);
+  if (hi > inner2) out.push([inner2, hi]);
   return out;
 }
 const swordTime = (T0, y) => T0 + 0.4 + ((y + 0.9) / 2.2) * 2.6;
@@ -243,7 +249,7 @@ const VINE_START = 3.6, VINE_DUR = 10;     // saniye
 const VINES = [0, 2.094, 4.189].map((ph, i) => ({ ph, delay: i * 0.7, seed: 31 + i * 17 }));
 function vineRx(y) { return 0.05 + (bladeHW(y) + 0.028 - 0.05) * smooth(-0.4, -0.2, y) + 0.05 * Math.exp(-(((y + 0.27) / 0.05) ** 2)); }
 function vinePos(ph, s) {
-  const y = -0.66 + s * 1.74, a = ph + s * Math.PI * 2 * 3.0;
+  const y = -0.66 + s * 1.56, a = ph + s * Math.PI * 2 * 2.8;
   const w = 1 + 0.1 * Math.sin(s * 37 + ph * 3);
   const rz = y > -0.22 ? 0.045 : 0.052;
   return [bladeCX(y) + Math.cos(a) * vineRx(y) * w, y + 0.014 * Math.sin(s * 23 + ph), Math.sin(a) * rz * w];
