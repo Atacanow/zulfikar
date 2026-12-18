@@ -32,15 +32,6 @@
   #note:empty{display:none}
   #ytbox{position:fixed;right:12px;bottom:140px;width:200px;height:113px;border-radius:10px;overflow:hidden;box-shadow:0 6px 30px rgba(0,0,0,.6);opacity:.6;transition:opacity .3s;display:none}
   #ytbox.on{display:block}
-  #ytbox.big{opacity:1;z-index:11;border-radius:12px 12px 0 0;box-shadow:none}
-  #card{display:none;width:min(250px,72vw);border-radius:16px;padding:6px 6px 0;background:linear-gradient(180deg,rgba(243,223,176,.14),rgba(243,223,176,.04));
-        border:1px solid rgba(243,223,176,.55);box-shadow:0 0 34px rgba(220,160,60,.22),0 12px 40px rgba(0,0,0,.6);animation:glow 2.6s ease-in-out infinite}
-  @keyframes glow{50%{box-shadow:0 0 48px rgba(220,160,60,.38),0 12px 40px rgba(0,0,0,.6)}}
-  #slot{width:100%;aspect-ratio:16/9;border-radius:12px 12px 0 0;background:#000}
-  #cardcap{text-align:center;padding:9px 0 10px;font:500 16px system-ui;color:#f3dfb0;letter-spacing:.3px}
-  #cardcap small{display:block;font-size:11px;opacity:.6;margin-top:2px;font-weight:400}
-  #intro.tap #card{display:block}
-  #intro.tap #go{display:none}
   #ytbox.hint{opacity:1;box-shadow:0 0 0 2px #d23a52,0 6px 30px rgba(0,0,0,.6)}
   @media (hover:hover){#ytbox:hover{opacity:1}}
   #toast{position:fixed;left:50%;bottom:130px;transform:translateX(-50%);background:rgba(210,58,82,.85);padding:7px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;white-space:nowrap}
@@ -59,7 +50,6 @@
 <div id="intro">
   <h2>Zülfikâr</h2>
   <p>A special gift for Zilan — Atacan</p>
-  <div id="card"><div id="slot"></div><div id="cardcap">▶ Başlat<small>şarkıyı açmak için videoya dokun</small></div></div>
   <button id="go">▶ Başlat</button>
 </div>
 
@@ -414,9 +404,9 @@ function layout() {
   const plT = document.getElementById('player').getBoundingClientRect().top;
   // YouTube kutusu oynatıcının hemen üstünde durur; dar ekranda kılıç onun üstünde biter
   const yb = document.getElementById('ytbox'), small = innerWidth < 700;
-  if (!yb.classList.contains('big')) yb.style.bottom = (innerHeight - plT + 8) + 'px';
+  yb.style.bottom = (innerHeight - plT + 8) + 'px';
   let lim = plT - 6;
-  if (small && yb.classList.contains('on') && !yb.classList.contains('big')) lim = yb.getBoundingClientRect().top - 6;
+  if (small && yb.classList.contains('on')) lim = yb.getBoundingClientRect().top - 6;
   const top = capB * dpr, bot = lim * dpr, Y1 = 1.34, Y0 = -0.82;
   let k = Math.min((bot - top) / (Y1 - Y0), W * 0.5 / 0.42, 1.12 * H / DCAM);
   k = Math.max(k, 0.25 * H / DCAM);
@@ -575,25 +565,12 @@ function makePlayer() {
     videoId: VIDEO_ID, width: '100%', height: '100%', host: 'https://www.youtube-nocookie.com',
     playerVars: { start: Math.floor(getLove()), playsinline: 1, rel: 0, controls: 1 },
     events: {
-      onReady: () => { ytReady = true; if (ytWant != null && src === 'yt') { yt.seekTo(ytWant, true); yt.playVideo(); ytWant = null; } else if (!started && src === 'yt') tapMode(true); },
-      onStateChange: e => { if (e.data === 1 && !started) startScene(); },
+      onReady: () => { ytReady = true; if (ytWant != null && src === 'yt') { yt.seekTo(ytWant, true); yt.playVideo(); ytWant = null; } },
       onError: () => { if (src === 'yt') note('Şarkı şu an çalınamadı.'); }
     }
   });
 }
 window.onYouTubeIframeAPIReady = makePlayer;
-// iPhone, YouTube'un sesini ancak oynatıcının kendisine dokunulunca açar
-const intro = document.getElementById('intro');
-function placeYT() {
-  if (!ytbox.classList.contains('big')) return;
-  const r = document.getElementById('slot').getBoundingClientRect();
-  Object.assign(ytbox.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', right: 'auto', bottom: 'auto' });
-}
-function tapMode(on) {
-  intro.classList.toggle('tap', on); ytbox.classList.toggle('big', on);
-  if (on) placeYT(); else { ['left', 'top', 'width', 'height', 'right'].forEach(k => ytbox.style[k] = ''); if (W) layout(); }
-}
-window.addEventListener('resize', placeYT);
 
 // kaynak seçimi
 if (location.protocol.startsWith('http')) {
@@ -625,13 +602,11 @@ function playHint() {
   }, 3000);
 }
 
-let started = false;
-function startScene() {
-  if (started) return; started = true;
-  intro.classList.add('hide'); tapMode(false);
+document.getElementById('go').onclick = () => {
+  document.getElementById('intro').classList.add('hide');
   build(now());
-}
-document.getElementById('go').onclick = () => { startScene(); M.seek(getLove()); M.play(); playHint(); };
+  M.seek(getLove()); M.play(); playHint();
+};
 
 resize();
 requestAnimationFrame(frame);
