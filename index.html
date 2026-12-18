@@ -32,6 +32,12 @@
   #note:empty{display:none}
   #ytbox{position:fixed;right:12px;bottom:140px;width:200px;height:113px;border-radius:10px;overflow:hidden;box-shadow:0 6px 30px rgba(0,0,0,.6);opacity:.6;transition:opacity .3s;display:none}
   #ytbox.on{display:block}
+  #ytbox.big{opacity:1;z-index:11;border-radius:14px;box-shadow:0 0 0 1px rgba(243,223,176,.35),0 10px 40px rgba(0,0,0,.7)}
+  #slot{display:none;width:min(340px,86vw);aspect-ratio:16/9;margin:0 0 14px}
+  #intro.tap #slot{display:block}
+  #intro.tap #go{display:none}
+  #tapmsg{display:none;margin:0;font-size:14px;color:#f3dfb0;opacity:.85}
+  #intro.tap #tapmsg{display:block}
   #ytbox.hint{opacity:1;box-shadow:0 0 0 2px #d23a52,0 6px 30px rgba(0,0,0,.6)}
   @media (hover:hover){#ytbox:hover{opacity:1}}
   #toast{position:fixed;left:50%;bottom:130px;transform:translateX(-50%);background:rgba(210,58,82,.85);padding:7px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;white-space:nowrap}
@@ -50,6 +56,8 @@
 <div id="intro">
   <h2>Zülfikâr</h2>
   <p>A special gift for Zilan — Atacan</p>
+  <div id="slot"></div>
+  <p id="tapmsg">▶ Başlamak için videoya dokun</p>
   <button id="go">▶ Başlat</button>
 </div>
 
@@ -404,9 +412,9 @@ function layout() {
   const plT = document.getElementById('player').getBoundingClientRect().top;
   // YouTube kutusu oynatıcının hemen üstünde durur; dar ekranda kılıç onun üstünde biter
   const yb = document.getElementById('ytbox'), small = innerWidth < 700;
-  yb.style.bottom = (innerHeight - plT + 8) + 'px';
+  if (!yb.classList.contains('big')) yb.style.bottom = (innerHeight - plT + 8) + 'px';
   let lim = plT - 6;
-  if (small && yb.classList.contains('on')) lim = yb.getBoundingClientRect().top - 6;
+  if (small && yb.classList.contains('on') && !yb.classList.contains('big')) lim = yb.getBoundingClientRect().top - 6;
   const top = capB * dpr, bot = lim * dpr, Y1 = 1.34, Y0 = -0.82;
   let k = Math.min((bot - top) / (Y1 - Y0), W * 0.5 / 0.42, 1.12 * H / DCAM);
   k = Math.max(k, 0.25 * H / DCAM);
@@ -565,12 +573,25 @@ function makePlayer() {
     videoId: VIDEO_ID, width: '100%', height: '100%', host: 'https://www.youtube-nocookie.com',
     playerVars: { start: Math.floor(getLove()), playsinline: 1, rel: 0, controls: 1 },
     events: {
-      onReady: () => { ytReady = true; if (ytWant != null && src === 'yt') { yt.seekTo(ytWant, true); yt.playVideo(); ytWant = null; } },
+      onReady: () => { ytReady = true; if (ytWant != null && src === 'yt') { yt.seekTo(ytWant, true); yt.playVideo(); ytWant = null; } else if (!started && src === 'yt') tapMode(true); },
+      onStateChange: e => { if (e.data === 1 && !started) startScene(); },
       onError: () => { if (src === 'yt') note('Şarkı şu an çalınamadı.'); }
     }
   });
 }
 window.onYouTubeIframeAPIReady = makePlayer;
+// iPhone, YouTube'un sesini ancak oynatıcının kendisine dokunulunca açar
+const intro = document.getElementById('intro');
+function placeYT() {
+  if (!ytbox.classList.contains('big')) return;
+  const r = document.getElementById('slot').getBoundingClientRect();
+  Object.assign(ytbox.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', right: 'auto', bottom: 'auto' });
+}
+function tapMode(on) {
+  intro.classList.toggle('tap', on); ytbox.classList.toggle('big', on);
+  if (on) placeYT(); else { ['left', 'top', 'width', 'height', 'right'].forEach(k => ytbox.style[k] = ''); if (W) layout(); }
+}
+window.addEventListener('resize', placeYT);
 
 // kaynak seçimi
 if (location.protocol.startsWith('http')) {
@@ -602,11 +623,13 @@ function playHint() {
   }, 3000);
 }
 
-document.getElementById('go').onclick = () => {
-  document.getElementById('intro').classList.add('hide');
+let started = false;
+function startScene() {
+  if (started) return; started = true;
+  intro.classList.add('hide'); tapMode(false);
   build(now());
-  M.seek(getLove()); M.play(); playHint();
-};
+}
+document.getElementById('go').onclick = () => { startScene(); M.seek(getLove()); M.play(); playHint(); };
 
 resize();
 requestAnimationFrame(frame);
