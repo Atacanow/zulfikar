@@ -10,7 +10,7 @@
   canvas:active{cursor:grabbing}
   #cap{position:fixed;top:22px;left:0;right:0;text-align:center;pointer-events:none;opacity:0;transition:opacity 3s}
   #cap.on{opacity:1}
-  #cap h1{margin:0;font:italic 400 clamp(28px,5vw,46px)/1.15 Georgia,"Times New Roman",serif;letter-spacing:1px;color:#f3dfb0;text-shadow:0 0 24px rgba(220,160,60,.35)}
+  #cap h1{margin:0;text-wrap:balance;font:italic 400 clamp(22px,5.6vw,46px)/1.15 Georgia,"Times New Roman",serif;letter-spacing:1px;color:#f3dfb0;text-shadow:0 0 24px rgba(220,160,60,.35)}
   #cap p{margin:8px 0 0;font:italic 15px Georgia,serif;opacity:.7;letter-spacing:.5px}
   #intro{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#171012 0%,#040405 70%);z-index:10;transition:opacity 1.2s}
   #intro.hide{opacity:0;pointer-events:none}
@@ -32,7 +32,8 @@
   #note:empty{display:none}
   #ytbox{position:fixed;right:12px;bottom:140px;width:200px;height:113px;border-radius:10px;overflow:hidden;box-shadow:0 6px 30px rgba(0,0,0,.6);opacity:.6;transition:opacity .3s;display:none}
   #ytbox.on{display:block}
-  #ytbox:hover{opacity:1}
+  #ytbox.hint{opacity:1;box-shadow:0 0 0 2px #d23a52,0 6px 30px rgba(0,0,0,.6)}
+  @media (hover:hover){#ytbox:hover{opacity:1}}
   #toast{position:fixed;left:50%;bottom:130px;transform:translateX(-50%);background:rgba(210,58,82,.85);padding:7px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;white-space:nowrap}
   #toast.on{opacity:1}
   @media (max-width:700px){#ytbox{top:auto;bottom:130px;right:8px;width:160px;height:90px}#cap{top:14px;padding:0 10px}#cap p{font-size:13px}}
@@ -138,12 +139,12 @@ function bladeRanges(t) {
   const out = [];
   const us = u / 0.9;                                  // sırttaki diş biraz daha kısa
   if (us < 1) {
-    const inner = sn - HN * Math.pow(us, 0.85);
-    const lo = -1 + (sn - HN + 1) * Math.pow(us, 2.6);
+    const inner = sn - HN * Math.pow(us, 0.7);
+    const lo = -1 + (sn - HN + 1) * Math.pow(us, 1.25);
     if (lo < inner) out.push([lo, inner]);
   }
-  const inner2 = sn + HN * Math.pow(u, 0.85);
-  const hi = 1 - (1 - (sn + HN)) * Math.pow(u, 2.6);
+  const inner2 = sn + HN * Math.pow(u, 0.7);
+  const hi = 1 - (1 - (sn + HN)) * Math.pow(u, 1.25);
   if (hi > inner2) out.push([inner2, hi]);
   return out;
 }
@@ -381,11 +382,12 @@ function build(t0) {
 
 /* ======================= ÇİZİM ======================= */
 let yaw = 0, pitch = 0.08, zoom = 1, panX = 0, panY = 0, auto = true;
-let cY, sY, cP, sP, F, OX, OY;
+let cY, sY, cP, sP, F, OX, OY, LF = 1, BOY = 0;
 const DCAM = 3.4, YC = 0.2;
 
 function resize() {
-  dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+  // telefonda piksel sayısı az olduğundan daha keskin çizilebilir
+  dpr = clamp(Math.min(window.devicePixelRatio || 1, Math.sqrt(2.4e6 / (innerWidth * innerHeight))), 1, 1.6);
   W = cv.width = Math.floor(innerWidth * dpr); H = cv.height = Math.floor(innerHeight * dpr);
   cv.style.width = innerWidth + 'px'; cv.style.height = innerHeight + 'px';
   img = ctx.createImageData(W, H); buf = new Uint32Array(img.data.buffer); depth = new Float32Array(W * H); bg = new Uint32Array(W * H);
@@ -394,6 +396,17 @@ function resize() {
     const k = 1 - Math.min(1, Math.hypot(x - cx, y - cy) / R), kk = k * k;
     bg[y * W + x] = pack(4 + 26 * kk, 4 + 10 * kk, 6 + 10 * kk);
   }
+  layout();
+}
+// kılıcı (topuz ≈ -0.8, uç ≈ 1.32) üstteki yazı ile alttaki oynatıcı arasına sığdır
+function layout() {
+  const capB = document.querySelector('#cap p').getBoundingClientRect().bottom + 6;
+  const plT = document.getElementById('player').getBoundingClientRect().top - 6;
+  const top = capB * dpr, bot = plT * dpr, Y1 = 1.34, Y0 = -0.82;
+  let k = Math.min((bot - top) / (Y1 - Y0), W * 0.5 / 0.42, 1.12 * H / DCAM);
+  k = Math.max(k, 0.25 * H / DCAM);
+  LF = k * DCAM;
+  BOY = (top + bot) / 2 + ((Y1 + Y0) / 2 - YC) * k;
 }
 function plot(sx, sy, s, dz, col, dcol) {
   const si = s < 1 ? 1 : (s + 0.5) | 0;
@@ -420,7 +433,7 @@ function frame() {
   buf.set(bg); depth.fill(1e9);
   const yw = yaw + (auto ? Math.sin(t * 0.3) * 0.45 : 0);
   cY = Math.cos(yw); sY = Math.sin(yw); cP = Math.cos(pitch); sP = Math.sin(pitch);
-  F = Math.min(1.12 * H, 3.2 * W) * zoom; OX = W / 2 + panX; OY = H * 0.47 + panY;
+  F = LF * zoom; OX = W / 2 + panX; OY = BOY + panY;
 
   if (S) {
     const n = S.n, X = S.x, Y = S.y, Z = S.z, Cc = S.c, Dd = S.d, Ss = S.s, T = S.t, AX = S.ax, AY = S.ay, AZ = S.az, G = S.g, K = S.k;
@@ -481,7 +494,7 @@ function frame() {
 
 /* ======================= ETKİLEŞİM ======================= */
 const ptrs = new Map(); let pinch0 = 0, zoom0 = 1;
-function zoomAt(mx, my, z2) { z2 = clamp(z2, 0.5, 10); const px = (mx - W / 2 - panX) / zoom, py = (my - H * 0.47 - panY) / zoom; panX = mx - W / 2 - px * z2; panY = my - H * 0.47 - py * z2; zoom = z2; }
+function zoomAt(mx, my, z2) { z2 = clamp(z2, 0.5, 10); const px = (mx - W / 2 - panX) / zoom, py = (my - BOY - panY) / zoom; panX = mx - W / 2 - px * z2; panY = my - BOY - py * z2; zoom = z2; }
 cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, shift: e.shiftKey || e.button === 2 });
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); zoom0 = zoom; } });
 cv.addEventListener('pointermove', e => {
@@ -498,6 +511,7 @@ cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX * dpr, e.clientY * dpr, zoom * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
 cv.addEventListener('dblclick', () => { yaw = 0; pitch = 0.08; zoom = 1; panX = panY = 0; auto = true; });
 window.addEventListener('resize', resize);
+if (document.fonts) document.fonts.ready.then(layout);
 
 /* ======================= MÜZİK ======================= */
 // Önce sayfanın yanındaki "angel.mp3" denenir; yoksa şarkı YouTube'dan çalar.
@@ -506,7 +520,8 @@ const SONG = 'angel.mp3', VIDEO_ID = 'hbe3CQamF8k';
 const au = document.getElementById('au'), ytbox = document.getElementById('ytbox');
 let src = null, yt = null, ytReady = false, ytWant = null, pendingSeek = null, dragging = false;
 const loveKey = () => 'zulfikar_fav_' + src;
-const getLove = () => { const v = parseFloat(localStorage.getItem(loveKey())); return isFinite(v) ? v : 105; };
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+const getLove = () => { const v = parseFloat(store.get(loveKey())); return isFinite(v) ? v : 105; };
 
 const fmt = s => { s = Math.max(0, s || 0); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
 function toast(msg) { const el = document.getElementById('toast'); el.textContent = msg; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 2200); }
@@ -566,19 +581,26 @@ const seek = document.getElementById('seek'), tm = document.getElementById('tm')
 seek.addEventListener('input', () => { dragging = true; tm.textContent = fmt(+seek.value) + ' / ' + fmt(M.dur()); });
 seek.addEventListener('change', () => { M.seek(+seek.value); dragging = false; });
 pp.onclick = () => { M.playing() ? M.pause() : M.play(); };
-document.getElementById('love').onclick = () => { const s = getLove(); M.seek(s); M.play(); toast('💗 ' + fmt(s)); };
-document.getElementById('mark').onclick = () => { const s = M.time(); localStorage.setItem(loveKey(), String(s)); toast('📌 ' + fmt(s)); };
+document.getElementById('love').onclick = () => { const s = getLove(); M.seek(s); M.play(); toast('💗 ' + fmt(s)); playHint(); };
+document.getElementById('mark').onclick = () => { const s = M.time(); store.set(loveKey(), String(s)); toast('📌 ' + fmt(s)); };
 document.getElementById('replay').onclick = () => { capShown = false; document.getElementById('cap').classList.remove('on'); petals = []; build(now()); };
 setInterval(() => {
   const d = M.dur(); if (d) seek.max = d;
   if (!dragging) { seek.value = M.time(); tm.textContent = fmt(M.time()) + ' / ' + fmt(d); }
   pp.textContent = M.playing() ? '⏸' : '▶';
+  if (hinted && M.playing()) { hinted = false; ytbox.classList.remove('hint'); note(''); }
 }, 250);
+let hinted = false;
+function playHint() {
+  setTimeout(() => {
+    if (src === 'yt' && !M.playing()) { hinted = true; ytbox.classList.add('hint'); note('Şarkı başlamadıysa sağdaki küçük videoya bir kez dokun.'); }
+  }, 3000);
+}
 
 document.getElementById('go').onclick = () => {
   document.getElementById('intro').classList.add('hide');
   build(now());
-  M.seek(getLove()); M.play();
+  M.seek(getLove()); M.play(); playHint();
 };
 
 resize();
